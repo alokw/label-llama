@@ -119,11 +119,9 @@ gh auth setup-git
 
 Open **https://github.com/login/device** on your computer and enter the one-time code displayed on the Pi. If prompted to press Enter to open a browser, press Enter; no browser should launch on the Pi.
 
-Replace `OWNER` below with the GitHub account or organization that owns the existing repository:
-
 ```sh
 cd /home/mg
-gh repo clone OWNER/label-llama
+gh repo clone alokw/label-llama
 cd /home/mg/label-llama
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install -r requirements.txt
