@@ -1,0 +1,16 @@
+[Unit]
+Description=Label Llama Stream Deck helper
+After=label-llama.service
+Wants=label-llama.service
+
+[Service]
+User=mg
+WorkingDirectory=/home/mg/label-llama
+EnvironmentFile=/home/mg/label-llama/.env
+ExecStart=/home/mg/label-llama/.venv/bin/python /home/mg/label-llama/deck.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

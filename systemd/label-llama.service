@@ -1,0 +1,16 @@
+[Unit]
+Description=Label Llama API
+After=network.target cups.service
+Wants=cups.service
+
+[Service]
+User=mg
+WorkingDirectory=/home/mg/label-llama
+EnvironmentFile=/home/mg/label-llama/.env
+ExecStart=/home/mg/label-llama/.venv/bin/python /home/mg/label-llama/app.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

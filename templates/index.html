@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Label Llama</title>
+<style>
+body{font:16px system-ui;background:#f5f3ee;color:#24372d;max-width:760px;margin:40px auto;padding:0 20px}h1{font-size:38px;margin-bottom:6px}section{background:white;padding:24px;border-radius:16px;margin:20px 0}label{display:block;margin:14px 0 6px}input,textarea,button{font:inherit;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:7px}textarea,input[type=password]{width:100%}button{background:#245b43;color:white;cursor:pointer;margin:12px 8px 0 0}button:disabled{opacity:.5}img{display:block;width:100%;max-width:425px;border:1px solid #aaa;margin:18px auto}#message{white-space:pre-wrap}small{color:#5c685e}li{margin:10px 0;white-space:pre-wrap}
+</style></head><body>
+<h1>Label Llama</h1><small>Small labels. Ready when you are.</small>
+<section><label for="key">API key</label><input id="key" type="password" autocomplete="off" placeholder="From your Pi configuration"><small>Kept in this tab’s memory; enter again after reloading.</small>
+<label for="text">Label text</label><textarea id="text" rows="3" maxlength="300">Label Llama</textarea>
+<label for="size">Font size</label><input id="size" type="number" min="10" max="48" value="22">
+<label for="copies">Copies</label><input id="copies" type="number" min="1" max="10" value="1">
+<div><button id="preview">Preview</button><button id="print">Print label</button><button id="date">Print date / time</button></div>
+<img id="image" alt="Label preview" hidden><p id="message" role="status" aria-live="polite"></p><small>1 × 2⅛ inch stock · Preview before printing after edits.</small></section>
+<section><h2>Recent submissions</h2><button id="refresh">Refresh history</button><ul id="jobs"></ul><small>Submitted means accepted by CUPS. Physical printing is not confirmed.</small></section>
+<script>
+const $=id=>document.getElementById(id);let imageURL;
+async function call(path,body){const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'Authorization':'Bearer '+$('key').value,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(!response.ok){let error;try{error=await response.json()}catch{}throw Error(error?.error||'Request failed ('+response.status+')')}return response}
+const payload=()=>({text:$('text').value,font_size:Number($('size').value),copies:Number($('copies').value)});
+async function history(){const rows=await(await call('/api/jobs')).json();$('jobs').replaceChildren();for(const row of rows){const li=document.createElement('li');li.textContent='#'+row.id+' · '+row.created+' · '+row.copies+' copy/copies\n'+row.text;$('jobs').append(li)}}
+async function action(fn){document.querySelectorAll('button').forEach(b=>b.disabled=true);$('message').textContent='Working…';try{await fn()}catch(e){$('message').textContent=e.message}finally{document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
+$('preview').onclick=()=>action(async()=>{const blob=await(await call('/api/preview',payload())).blob();if(imageURL)URL.revokeObjectURL(imageURL);imageURL=URL.createObjectURL(blob);$('image').src=imageURL;$('image').hidden=false;$('message').textContent='Preview ready.'});
+async function submit(path,body){const job=await(await call(path,body)).json();$('message').textContent='Submitted job #'+job.id+' to CUPS.';await history()}
+$('print').onclick=()=>action(()=>submit('/api/print',payload()));$('date').onclick=()=>action(()=>submit('/api/presets/current-datetime/print',{}));$('refresh').onclick=()=>action(async()=>{await history();$('message').textContent='History refreshed.'});
+$('text').oninput=$('size').oninput=()=>{$('image').hidden=true};
+</script></body></html>
