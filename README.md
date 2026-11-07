@@ -1,29 +1,101 @@
 # Label Llama
 
-A lightweight label editor and REST printing API for a Raspberry Pi, USB DYMO LabelWriter 4XL, and 15-key Stream Deck Scissor Keys.
+Print small kitchen labels from a browser, a Stream Deck, or another system on your local network. Label Llama runs on a Raspberry Pi and prints to a USB DYMO LabelWriter 4XL.
 
-Status: hardware discovery and printer setup. The application is not implemented yet.
+The app includes a text editor with previews, kitchen description/date presets, an authenticated REST API, and a two-screen Stream Deck interface. Services start automatically at boot; no desktop session is required.
 
-## Target hardware
+## Verified setup
 
-- Raspberry Pi 2, 1 GB RAM, armv7l
-- Raspbian 13 (trixie), Python 3.13
-- DYMO LabelWriter 4XL, USB ID 0922:001f
-- Stream Deck Scissor Keys, detected as MK.2, USB ID 0fd9:00a5
-- Labels: 1 x 2.125 inches
-- Timezone: America/New_York; NTP synchronization enabled
+| Component | Configuration |
+| --- | --- |
+| Computer | Raspberry Pi 2, 1 GB RAM, ARMv7 |
+| OS | Raspbian GNU/Linux 13 (trixie) |
+| Python | 3.13 |
+| Printer | USB DYMO LabelWriter 4XL (`0922:001f`) |
+| Labels | 1 × 2⅛ inches, DYMO 30336 size |
+| Controller | Stream Deck Scissor Keys, 15 keys (`0fd9:00a5`) |
+| Timezone | `America/New_York`, with NTP enabled |
+| Original deployment | `mg@fm-pi-kitchen1.local`, `/home/mg/label-llama` |
 
-## Connect
+Browser and Stream Deck printing have both been verified on this hardware. Other printers, media sizes, and Stream Deck models may require code and driver changes.
 
-Run from your workstation (replace hostname/user on other systems):
+## Everyday use
+
+### Browser
+
+Open **http://fm-pi-kitchen1.local:8080** (substitute your Pi's hostname or IP address).
+
+1. Enter the API token from the Pi's `.env` file. It stays in the tab's memory; re-enter it after reloading.
+2. Enter custom text, choose a font size and copies, then preview and print.
+3. Or choose a kitchen description and date/time option, then preview or print a date label.
+
+The shared Copies field applies to browser custom and kitchen-label printing. The standalone “Print date / time” shortcut and Stream Deck print one copy.
+
+Text is centered. Custom labels support up to four lines and must fit within the printable area; reduce the font size or add line breaks if needed. Recent submissions show the last 30 jobs accepted by the application.
+
+**Submitted / Queued means CUPS accepted the job, not that the physical label has printed.** Preview and print requests calculate preset timestamps separately, so a preview does not freeze the time for a later print.
+
+### Stream Deck
+
+Choose a description on the first screen:
+
+| | | | | |
+| --- | --- | --- | --- | --- |
+| PUMPED | MIXED | PREPARED | PACKED | COOKED |
+| BAKED | FROZEN | OPENED | — | — |
+| — | — | — | — | N/A |
+
+N/A omits the description. Selecting a description opens the time screen:
+
+| | | | | |
+| --- | --- | --- | --- | --- |
+| Now | Date only | −2 hours | −1 hour | This hour |
+| +1 hour | +2 hours | — | — | — |
+| Back | — | Selected description | — | Status |
+
+Press a time option to submit one label. For example, at **11/07/26, 5:21p**:
+
+| Option | Date | Time |
+| --- | --- | --- |
+| Now | 11/07/26 | 5:21p |
+| Date only | 11/07/26 | omitted |
+| −2 hours | 11/07/26 | 3:00p |
+| −1 hour | 11/07/26 | 4:00p |
+| This hour | 11/07/26 | 5:00p |
+| +1 hour | 11/07/26 | 6:00p |
+| +2 hours | 11/07/26 | 7:00p |
+
+Rounded options floor to the current hour, then apply the offset. The date adjusts across midnight. Offsets use elapsed hours across daylight-saving transitions. Time choices refresh every 15 seconds, and the backend calculates the final timestamp when the print request arrives.
+
+After successful submission, the deck briefly shows Queued and returns to the description screen. Additional presses are ignored during submission. On failure, Check queue appears; inspect CUPS before retrying to avoid duplicates. Back returns without printing.
+
+Labels with descriptions use a **10pt bold heading** and **18pt regular date/time** on separate lines. N/A uses **21pt bold date/time**. Dates use `MM/DD/YY`; times use a 12-hour clock with lowercase `a` or `p`.
+
+## Install on another Pi
+
+Commands below run on the Pi unless marked otherwise. Examples assume account `mg` and project path `/home/mg/label-llama`. Change the account, paths, hostname, timezone, printer URI, and USB IDs as appropriate. The supplied systemd files also contain the account and project path.
+
+### 1. Connect and install prerequisites
+
+From your computer:
 
 ```sh
 ssh mg@fm-pi-kitchen1.local
 ```
 
-All subsequent commands run on the Pi unless stated otherwise.
+On the Pi:
 
-## Inspect the system
+```sh
+sudo apt update
+sudo apt install -y \
+  git gh cups printer-driver-dymo \
+  python3-venv python3-pil fonts-dejavu-core \
+  libhidapi-libusb0
+sudo usermod -aG lpadmin mg
+sudo systemctl enable --now cups
+```
+
+Log out and reconnect for the group membership to apply. Inspect hardware and clock configuration:
 
 ```sh
 cat /etc/os-release
@@ -31,88 +103,44 @@ uname -m
 python3 --version
 free -m
 lsusb
-command -v lpstat
-```
-
-## Install printing and Python prerequisites
-
-```sh
-sudo apt update
-sudo apt install -y \
-  cups printer-driver-dymo \
-  python3-venv python3-pil \
-  libhidapi-libusb0
-sudo usermod -aG lpadmin mg
-sudo systemctl enable --now cups
-```
-
-Replace `mg` with the deployment account on other systems. Log out and back in for new group membership to apply.
-
-## Discover printer and check clock
-
-Originally run:
-
-```sh
-sudo lpinfo -v
-lpinfo -m | grep -i '4xl'
 timedatectl status
 ```
 
-On this installation, `lpinfo` is outside the ordinary user's PATH, so the second command returned `command not found`. Use:
+Ensure the clock is synchronized and the system timezone is correct. Application presets use `LABEL_LLAMA_TIMEZONE`; the calibration script uses the system timezone.
+
+### 2. Authenticate and clone
+
+For a headless Pi, suppress automatic browser launching:
 
 ```sh
+BROWSER=true gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
+```
+
+Open **https://github.com/login/device** on your computer and enter the one-time code displayed on the Pi. If prompted to press Enter to open a browser, press Enter; no browser should launch on the Pi.
+
+Replace `OWNER` below with the GitHub account or organization that owns the existing repository:
+
+```sh
+cd /home/mg
+gh repo clone OWNER/label-llama
+cd /home/mg/label-llama
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+The virtual environment uses the OS-installed Pillow package to avoid building it on the Pi. Flask, Waitress, and the Stream Deck library are installed from `requirements.txt`.
+
+### 3. Configure the printer
+
+Discover the USB URI and installed driver:
+
+```sh
+sudo lpinfo -v
 sudo lpinfo -m | grep -i '4xl'
 ```
 
-Detected printer URI on the original Pi:
-
-```text
-usb://DYMO/LabelWriter%204XL?serial=17052508500505
-```
-
-Discover the URI on each new installation; the serial number varies.
-
-## Create the repository
-
-```sh
-sudo apt install -y git
-mkdir -p /home/mg/label-llama
-cd /home/mg/label-llama
-git init -b main
-```
-
-Copy this README into `/home/mg/label-llama/README.md`. An existing folder can be initialized directly; no move is necessary if the README is already inside it.
-
-From your workstation, if the README is in Downloads:
-
-```sh
-scp ~/Downloads/README.md mg@fm-pi-kitchen1.local:/home/mg/label-llama/README.md
-```
-
-Review on the Pi:
-
-```sh
-cd /home/mg/label-llama
-git status --short
-```
-
-## Planned architecture
-
-- Flask serves the browser editor and REST API.
-- A shared renderer generates labels for both browser and preset requests.
-- CUPS handles USB printer jobs.
-- A headless Python Stream Deck helper calls the API.
-- SQLite stores templates and job information.
-- systemd manages the application and helper.
-
-## Remaining setup
-
-Select the exact installed 4XL driver, configure a CUPS queue, inspect supported media sizes, and print one calibration label before implementing the editor. Deployment instructions will be extended as each step is verified.
-
-## Configure the DYMO print queue
-
-The installed driver is `dymo:0/cups/model/lw4xl.ppd`.
-Use the USB URI discovered on your own printer.
+The verified driver is `dymo:0/cups/model/lw4xl.ppd`. Use your printer's actual URI; the serial number below belongs to the original deployment:
 
 ```sh
 sudo lpadmin \
@@ -120,178 +148,12 @@ sudo lpadmin \
   -E \
   -v 'usb://DYMO/LabelWriter%204XL?serial=17052508500505' \
   -m 'dymo:0/cups/model/lw4xl.ppd'
-
+sudo lpadmin -p label_llama -o PageSize=w72h154.1
 lpstat -p label_llama
 lpoptions -p label_llama -l
-Inspect supported media sizes before submitting a test label.
-
-## Inspect label dimensions and margins
-
-The queue initially defaults to 4 × 6 inches. Before printing smaller labels,
-inspect the driver's media definitions. PPD dimensions use points (72 per inch).
-
-```sh
-sudo awk '/^\*(PageSize|PaperDimension|ImageableArea|CustomPageSize|ParamCustomPageSize)/' \
-  /etc/cups/ppd/label_llama.ppd
 ```
 
-## Calibration print
-
-Selected stock: 30336, 1 × 2⅛ inches (`PageSize=w72h154.1`). The artwork is rotated within the driver's portrait page for landscape text.
-
-Save the following as `scripts/test-print.sh`:
-
-```sh
-#!/bin/sh
-set -eu
-
-sudo lpadmin -p label_llama -o PageSize=w72h154.1
-
-mkdir -p /tmp/label-llama
-python3 - <<'PY'
-from datetime import datetime
-from pathlib import Path
-
-timestamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
-Path("/tmp/label-llama/calibration.ps").write_text(
-    """%!PS-Adobe-3.0
-%%Pages: 1
-%%BoundingBox: 0 0 72 154
-%%EndComments
-%%Page: 1 1
-<< /PageSize [72 154] >> setpagedevice
-0 154 translate
--90 rotate
-0 setgray
-0.5 setlinewidth
-newpath
-10 10 moveto
-144 10 lineto
-144 62 lineto
-10 62 lineto
-closepath stroke
-/Helvetica-Bold findfont 14 scalefont setfont
-14 42 moveto (Label Llama) show
-/Helvetica findfont 9 scalefont setfont
-14 26 moveto (""" + timestamp + """) show
-showpage
-%%EOF
-""",
-    encoding="ascii",
-)
-PY
-
-lp -d label_llama -n 1 \
-  -o PageSize=w72h154.1 \
-  -o orientation-requested=3 \
-  /tmp/label-llama/calibration.ps
-
-lpstat -p label_llama
-```
-
-Run on the Pi to submit one calibration label:
-
-```sh
-sh scripts/test-print.sh
-```
-
-## Calibration print
-
-Selected stock: 30336, 1 × 2⅛ inches (`PageSize=w72h154.1`). The artwork is rotated within the driver's portrait page for landscape text.
-
-Save the following as `scripts/test-print.sh`:
-
-```sh
-#!/bin/sh
-set -eu
-
-sudo lpadmin -p label_llama -o PageSize=w72h154.1
-
-mkdir -p /tmp/label-llama
-python3 - <<'PY'
-from datetime import datetime
-from pathlib import Path
-
-timestamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
-Path("/tmp/label-llama/calibration.ps").write_text(
-    """%!PS-Adobe-3.0
-%%Pages: 1
-%%BoundingBox: 0 0 72 154
-%%EndComments
-%%Page: 1 1
-<< /PageSize [72 154] >> setpagedevice
-0 154 translate
--90 rotate
-0 setgray
-0.5 setlinewidth
-newpath
-10 10 moveto
-144 10 lineto
-144 62 lineto
-10 62 lineto
-closepath stroke
-/Helvetica-Bold findfont 14 scalefont setfont
-14 42 moveto (Label Llama) show
-/Helvetica findfont 9 scalefont setfont
-14 26 moveto (""" + timestamp + """) show
-showpage
-%%EOF
-""",
-    encoding="ascii",
-)
-PY
-
-lp -d label_llama -n 1 \
-  -o PageSize=w72h154.1 \
-  -o orientation-requested=3 \
-  /tmp/label-llama/calibration.ps
-
-lpstat -p label_llama
-```
-
-Run on the Pi to submit one calibration label:
-
-```sh
-sh scripts/test-print.sh
-```
-
-## Diagnose pending print jobs
-
-If a test is accepted but does not physically print, inspect existing jobs
-and the CUPS log before submitting another:
-
-```sh
-lpstat -W not-completed -o label_llama
-sudo tail -n 60 /var/log/cups/error_log
-```
-
-## Test bypassing color management
-
-Logs showed repeated colord activation timeouts. Once the queue is empty,
-test one existing calibration file with color management bypassed:
-
-```sh
-lpstat -W not-completed -o label_llama
-```
-
-Only proceed when no pending jobs are listed:
-
-```sh
-date '+Submitted: %T'
-lp -d label_llama -n 1 \
-  -o PageSize=w72h154.1 \
-  -o orientation-requested=3 \
-  -o cm-calibration=true \
-  /tmp/label-llama/calibration.ps
-```
-
-Compare physical printing latency with previous tests.
-
-## Verified printing configuration
-
-The calibration job printed almost immediately with no extra labels when submitted with `cm-calibration=true`. This bypasses the color-management lookups associated with the earlier delays.
-
-Use these options explicitly for every application print job:
+The driver names this stock `30336 1 in x 2-1/8 in`. The application supplies these options on every print:
 
 ```text
 PageSize=w72h154.1
@@ -299,32 +161,23 @@ orientation-requested=3
 cm-calibration=true
 ```
 
-`scripts/test-print.sh` now includes these options.
+**Keep `cm-calibration=true`.** On the verified setup, repeated color-management timeouts delayed jobs; bypassing those lookups produced immediate printing without extra labels.
 
-## Python environment and Stream Deck discovery
-
-Use system packages for Pillow and a virtual environment for application
-dependencies:
+Submit one calibration label:
 
 ```sh
-python3 -m venv --system-site-packages .venv
-.venv/bin/python -m pip install Flask waitress streamdeck
-
-.venv/bin/python - <<'PY'
-from StreamDeck.DeviceManager import DeviceManager
-
-decks = DeviceManager().enumerate()
-print(f"Stream Deck devices found: {len(decks)}")
-for deck in decks:
-    print(f"Model: {deck.deck_type()}, keys: {deck.key_count()}")
-PY
+sh scripts/test-print.sh
 ```
 
-## Stream Deck USB permissions
+Check that all four border edges are visible, text reads along the long edge, and only one label feeds. Before repeating a test, check for pending jobs:
 
-Discovery found one 15-key device, reported by the library as
-"Stream Deck Original". Configure access for the service account
-(replace `mg` on other installations):
+```sh
+lpstat -W not-completed -o label_llama
+```
+
+### 4. Allow Stream Deck USB access
+
+This rule grants access only to account `mg` for the verified USB model:
 
 ```sh
 sudo tee /etc/udev/rules.d/70-label-llama-streamdeck.rules >/dev/null <<'RULE'
@@ -333,7 +186,7 @@ RULE
 sudo udevadm control --reload-rules
 ```
 
-Unplug and reconnect the Stream Deck, then verify access:
+Unplug and reconnect the Stream Deck. Before starting the helper, verify that the account can open it:
 
 ```sh
 .venv/bin/python - <<'PY'
@@ -342,7 +195,6 @@ from StreamDeck.DeviceManager import DeviceManager
 decks = DeviceManager().enumerate()
 if not decks:
     raise SystemExit("No Stream Deck found")
-
 deck = decks[0]
 try:
     deck.open()
@@ -352,38 +204,11 @@ finally:
 PY
 ```
 
-## First application release
+The library may report this device as “Stream Deck Original”; the verified unit exposes 15 keys. The helper uses the first discovered Stream Deck.
 
-Includes a text editor, PNG preview, PDF printing, authenticated REST API,
-SQLite submission history, and a Stream Deck date/time button (top left).
-Other keys are blank. Editable saved presets and button mappings are future work.
+### 5. Create application configuration
 
-The API uses CUPS as its print queue. History records submissions, not proof
-of physical printing. Do not retry timed-out requests without checking CUPS.
-No automatic replay of historical jobs occurs on restart.
-
-### Copy the release from your workstation
-
-Download `label-llama-app.tar.gz` and run from your workstation:
-
-```sh
-scp ~/Downloads/label-llama-app.tar.gz mg@fm-pi-kitchen1.local:/home/mg/
-```
-
-### Install on the Pi
-
-The archive does not overwrite the existing README or calibration script.
-
-```sh
-cd /home/mg/label-llama
-tar -xzf /home/mg/label-llama-app.tar.gz
-cat INSTALL.md >> README.md
-sudo apt install -y fonts-dejavu-core
-.venv/bin/python -m pip install -r requirements.txt
-```
-
-Create the configuration once; an existing file is preserved. The token
-is printed locally so you can enter it into the browser. Do not commit it.
+Run from the project directory. This creates a private `.env` file if one does not already exist:
 
 ```sh
 .venv/bin/python - <<'PY'
@@ -402,174 +227,170 @@ print(path.read_text())
 PY
 ```
 
-The following unit files assume user `mg` and `/home/mg/label-llama`.
-Adjust these paths and the udev rule on other systems.
+Keep the token for browser and API access. Do not commit or share it.
+
+| Variable | Purpose / default |
+| --- | --- |
+| `LABEL_LLAMA_TOKEN` | Required shared API token |
+| `LABEL_LLAMA_TIMEZONE` | Preset timezone; `America/New_York` |
+| `LABEL_LLAMA_PRINTER` | CUPS queue; `label_llama` |
+| `LABEL_LLAMA_HOST` | Web bind address; `0.0.0.0` |
+| `LABEL_LLAMA_DATA` | Runtime directory; `data/` beside `app.py` |
+
+The port is currently fixed at **8080**. The helper calls the API at `127.0.0.1:8080`; keep that address reachable if changing the bind address.
+
+### 6. Enable services
+
+Review the unit files first if using a different username or project directory:
 
 ```sh
 sudo install -m 644 systemd/label-llama.service /etc/systemd/system/
 sudo install -m 644 systemd/label-llama-deck.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now label-llama.service label-llama-deck.service
-systemctl --no-pager --full status label-llama.service label-llama-deck.service
-```
-
-Open `http://fm-pi-kitchen1.local:8080` on your local network. Enter the token
-value from `.env`, preview a label, then submit one print. The Stream Deck's
-top-left button submits one current-date/time label. Accepted jobs show
-"Queued" on that button; this does not confirm a physical print.
-
-The service listens on all interfaces on port 8080 and uses plain HTTP.
-Use it on your trusted LAN; do not forward this port to the internet.
-The token is required by every API endpoint and stays only in browser memory.
-
-### REST API
-
-All API requests require `Authorization: Bearer YOUR_TOKEN`.
-
-- `POST /api/preview`: JSON `text`, `font_size` (10–48), `copies` (1–10); returns PNG.
-- `POST /api/print`: same JSON; returns HTTP 202 with local ID and CUPS response.
-- `POST /api/presets/current-datetime/print`: generates one date/time label.
-- `GET /api/jobs`: most recent 30 submission records.
-
-Text must fit within the printable area. Add line breaks or reduce the font
-size if the API returns a fit error. CUPS options are explicitly supplied:
-`PageSize=w72h154.1`, `orientation-requested=3`, `cm-calibration=true`.
-
-### Diagnostics
-
-```sh
-sudo journalctl -u label-llama -u label-llama-deck -n 80 --no-pager
-lpstat -W not-completed -o label_llama
-```
-
-### Source control
-
-`.gitignore` excludes the virtual environment, API token, and job database.
-
-```sh
-git status --short
-```
-
-Back up the `data/` directory separately if submission history matters.
-
-## Diagnose Stream Deck resets
-
-The web interface printed successfully, but the Stream Deck repeatedly
-reset and did not print. Inspect the helper before changing configuration:
-
-```sh
-sudo journalctl -u label-llama-deck -n 100 --no-pager
-systemctl show label-llama-deck \
-  -p ActiveState -p SubState -p NRestarts
-```
-
-## Stream Deck reconnect-loop fix
-
-In `deck.py`, replace `deck.is_connected()` with `deck.connected()` for streamdeck 0.10.0.
-Then restart and inspect the helper:
-
-```sh
-sudo systemctl restart label-llama-deck
-sudo journalctl -u label-llama-deck --since "1 minute ago" --no-pager
-```
-
-## Kitchen description and date/time presets
-
-The first Stream Deck screen shows PUMPED, MIXED, PREPARED, PACKED, COOKED,
-BAKED, FROZEN, and OPENED in keys 1–8. N/A is isolated in key 15
-(bottom-right) and prints no heading.
-
-Selecting a description opens the time screen. Keys 1–7 are:
-current date/time, date only, rounded hour minus two, minus one,
-current rounded hour, plus one, and plus two hours. Back is key 11
-(bottom-left). The selected description appears in key 13.
-
-Time choices refresh every 15 seconds. The API calculates the actual timestamp
-at submission, not when the description was selected. Date rollover and
-elapsed-hour offsets across DST are handled in the configured timezone.
-A successful submission briefly shows Queued, then returns to the first
-screen. During submission, additional key presses are ignored. An error
-shows Check queue and leaves the selected description available; inspect
-CUPS before retrying because a timed-out request may have been accepted.
-
-Label layout: heading at 10pt bold, date and time at 18pt regular.
-N/A omits the heading and uses 21pt bold date/time. Dates use MM/DD/YY;
-times use a 12-hour clock with lowercase a/p. Date-only mode omits the time.
-
-The web GUI now includes the same description/time selectors and preview.
-The original date/time-only API endpoint also uses the new bold layout.
-
-### Deploy this update
-
-Download `label-llama-presets.tar.gz` and run from your workstation:
-
-```sh
-scp ~/Downloads/label-llama-presets.tar.gz mg@fm-pi-kitchen1.local:/home/mg/
-```
-
-Then run on the Pi:
-
-```sh
-cd /home/mg/label-llama
-tar -czf /home/mg/label-llama-before-presets.tar.gz app.py deck.py templates README.md
-sudo systemctl stop label-llama-deck label-llama
-tar -xzf /home/mg/label-llama-presets.tar.gz
-cat UPDATE-PRESETS.md >> README.md
-.venv/bin/python -m py_compile app.py deck.py presets.py
-sudo systemctl start label-llama label-llama-deck
 systemctl --no-pager --full status label-llama label-llama-deck
+systemctl is-enabled cups label-llama label-llama-deck
 ```
 
-No dependencies or service settings change. Existing token, history,
-README, and calibration scripts are preserved. Reload the web page.
-Test one described timestamp and one N/A timestamp, then try Back.
+All three should be enabled. The application and helper restart on failure. The helper retries when the Stream Deck is unavailable. Neither requires an SSH login or desktop session. For a browser/API-only installation, enable only the application service and CUPS.
 
-If either service fails:
+Open the browser interface and test a custom label, a described date label, and an N/A label. Test Back on the Stream Deck. A reboot followed by another test verifies the complete boot-time setup.
 
-```sh
-sudo journalctl -u label-llama -u label-llama-deck --since '2 minutes ago' --no-pager
+## REST API
+
+All `/api/` endpoints require:
+
+```http
+Authorization: Bearer YOUR_TOKEN
 ```
 
-### Additional API endpoints
+JSON POST requests also require `Content-Type: application/json`.
 
-`POST /api/stamps/preview` returns a PNG.
-`POST /api/stamps/print` submits a print job.
-Both require the same Bearer token and accept:
+| Method | Endpoint | Result |
+| --- | --- | --- |
+| POST | `/api/preview` | Custom label PNG |
+| POST | `/api/print` | Submit a custom label |
+| POST | `/api/stamps/preview` | Kitchen preset PNG |
+| POST | `/api/stamps/print` | Submit a kitchen preset |
+| POST | `/api/presets/current-datetime/print` | Submit one bold date/time label without a heading |
+| GET | `/api/jobs` | Latest 30 application submission records |
+
+Custom label body:
+
+```json
+{"text":"M3 screws\nStainless steel","font_size":18,"copies":1}
+```
+
+Text must be nonblank, at most 300 characters, and fit within four lines. Font size must be an integer from 10–48; copies must be an integer from 1–10. Defaults are 22pt and one copy.
+
+Kitchen preset body:
 
 ```json
 {"description":"PUMPED","mode":"now","copies":1}
 ```
 
-Valid descriptions: the eight headings above or an empty string for N/A.
-Modes: `now`, `date`, `minus2`, `minus1`, `hour`, `plus1`, `plus2`.
-Preview and print each independently calculate the timestamp at request time.
-The preview does not reserve a timestamp for later printing.
+Valid descriptions are the eight headings shown above or `""` for N/A. Modes are `now`, `date`, `minus2`, `minus1`, `hour`, `plus1`, and `plus2`. Defaults are no heading, `now`, and one copy. The date/time shortcut endpoint needs no request body.
 
-### Local verification
+Successful submissions return HTTP **202** with `id`, `status: "submitted"`, and the CUPS response. Application IDs and CUPS job IDs are separate. History is not a live printer-status API. Invalid fields or text overflow return **400**; missing/wrong authentication returns **401**. Submission failures return **502**, and submission timeouts return **504**.
 
-All 63 heading/mode previews passed with a substitute local font; actual
-DejaVu rendering and USB hardware must be verified on the Pi. Tests also
-covered the user's 17:21 example, both directions across midnight,
-authentication, invalid choices, simulated print submission, helper navigation,
-Back, N/A, and return to the description screen. Existing API checks passed.
+There is no idempotency mechanism. After a timeout or lost response, inspect CUPS before retrying; the first job may already have been accepted.
 
-## GitHub authentication and initial publishing
+## Operations
 
-Install GitHub CLI and authenticate through a browser:
+### Update from GitHub
+
+Commit or otherwise resolve local changes before pulling:
 
 ```sh
-sudo apt install -y gh
-gh auth login --hostname github.com --git-protocol https --web
-gh auth setup-git
+cd /home/mg/label-llama
+git status --short
+git pull --ff-only
+.venv/bin/python -m pip install -r requirements.txt
+sudo systemctl restart label-llama label-llama-deck
 ```
 
-Once the project has a local commit, create and push a private repository.
-Run this only when the GitHub repository and origin remote do not yet exist:
+Reload the browser after frontend changes. If unit files change, reinstall them and run `sudo systemctl daemon-reload` before restarting services. Application presets and button assignments currently live in code, not editable saved templates.
+
+### Logs and service control
 
 ```sh
-gh repo create label-llama --private --source=. --remote=origin --push
+systemctl --no-pager --full status label-llama label-llama-deck
+sudo journalctl -u label-llama -u label-llama-deck -n 80 --no-pager
+sudo systemctl restart label-llama label-llama-deck
 ```
 
-For subsequent updates, review and commit changes, then run `git push`.
-Credentials, `.env`, the virtual environment, and runtime data must stay
-out of source control.
+Editing `.env` requires restarting both services. The application stores submission history in `data/jobs.sqlite3`. CUPS owns the actual print queue; restarting the app does not cancel CUPS jobs or automatically replay history.
+
+### Backups and source control
+
+`.gitignore` excludes `.env`, `.venv/`, `data/`, and Python cache files. Verify exclusions before staging files:
+
+```sh
+git check-ignore .env .venv/ data/
+git status --short
+```
+
+Git stores source and documentation, not deployment credentials or submission history. Back up `.env` securely and back up `data/` separately if history matters. Stop both app services while copying the database for a consistent backup, then start them again. Keep a note of the printer URI, udev rule, and service-account paths for recovery.
+
+For ordinary changes, review, stage specific files, commit, and push. If GitHub authentication needs refreshing, use the headless `gh auth login` command in the installation section. The repository already exists; do not run `gh repo create` again for deployments.
+
+## Troubleshooting
+
+### A job is accepted but does not print, or prints slowly
+
+```sh
+lpstat -p label_llama
+lpstat -W not-completed -o label_llama
+sudo tail -n 60 /var/log/cups/error_log
+sudo journalctl -u cups -u colord --since '10 minutes ago' --no-pager -n 100
+```
+
+Do not repeatedly submit tests into a stalled queue. Confirm the USB printer is connected and powered on, media is loaded, and `cm-calibration=true` is present in print options. The “Color Manager: no profiles specified in PPD” status alone does not prove a job failed.
+
+### Wrong size, extra feed, or clipped content
+
+Confirm `PageSize=w72h154.1` and the actual 1 × 2⅛ inch stock. Inspect the driver's dimensions and printable margins:
+
+```sh
+lpoptions -p label_llama -l
+sudo awk '/^\*(PageSize|PaperDimension|ImageableArea)/' /etc/cups/ppd/label_llama.ppd
+```
+
+The default queue initially used 4 × 6 inch media. The app rotates landscape artwork into the driver's portrait page; changing orientation independently may break alignment.
+
+### Stream Deck flashes its logo or repeatedly resets
+
+```sh
+sudo journalctl -u label-llama-deck -n 100 --no-pager
+systemctl show label-llama-deck -p ActiveState -p SubState -p NRestarts
+```
+
+An early version called the nonexistent `deck.is_connected()` method. Current code uses `deck.connected()`. Update old copies and restart the helper. An internal reconnect loop can occur even when systemd reports zero restarts.
+
+For permission errors, verify the udev username and USB IDs, reload rules, then unplug and reconnect the device. Stop `label-llama-deck` before running a separate USB-open test so two processes do not compete for the controller.
+
+### `lpinfo: command not found`
+
+Use `sudo lpinfo`; on the verified installation its directory was outside the ordinary user's PATH.
+
+### Printer-driver deprecation warning
+
+The installed CUPS version warns that legacy printer drivers will stop working in a future version. Printing currently works with the verified DYMO driver. Revalidate driver support before a major CUPS or OS upgrade.
+
+## How it works
+
+```text
+Browser / LAN clients ─┐
+                      ├─ Flask + Waitress → label renderer → CUPS → USB DYMO
+Stream Deck helper ────┘                         │
+                                         SQLite submission history
+```
+
+- `app.py`: authenticated API, rendering, CUPS submission, and history.
+- `presets.py`: shared description choices, time modes, and timestamp formatting.
+- `deck.py`: USB controller, navigation, and API requests.
+- `templates/index.html`: browser interface, without a frontend build step.
+- `scripts/test-print.sh`: physical calibration label.
+- `systemd/`: service definitions for automatic startup.
+
+The default service listens on all interfaces using plain HTTP. Use it on a trusted local network and do not forward port 8080 to the internet. API tokens travel over HTTP; HTTPS or a trusted tunnel would be needed for use beyond that network.
