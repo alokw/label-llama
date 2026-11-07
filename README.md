@@ -552,3 +552,24 @@ DejaVu rendering and USB hardware must be verified on the Pi. Tests also
 covered the user's 17:21 example, both directions across midnight,
 authentication, invalid choices, simulated print submission, helper navigation,
 Back, N/A, and return to the description screen. Existing API checks passed.
+
+## GitHub authentication and initial publishing
+
+Install GitHub CLI and authenticate through a browser:
+
+```sh
+sudo apt install -y gh
+gh auth login --hostname github.com --git-protocol https --web
+gh auth setup-git
+```
+
+Once the project has a local commit, create and push a private repository.
+Run this only when the GitHub repository and origin remote do not yet exist:
+
+```sh
+gh repo create label-llama --private --source=. --remote=origin --push
+```
+
+For subsequent updates, review and commit changes, then run `git push`.
+Credentials, `.env`, the virtual environment, and runtime data must stay
+out of source control.
