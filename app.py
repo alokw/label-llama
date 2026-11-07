@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask, jsonify, render_template, request, send_file
 from PIL import Image, ImageDraw, ImageFont
+from presets import stamp
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('LABEL_LLAMA_DATA', str(BASE / 'data')))
@@ -99,9 +100,10 @@ def preview():
     return send_file(output, mimetype='image/png')
 
 
-def print_job(data):
+def print_job(data, image=None):
     text, size, copies = fields(data)
-    image = render_label(text, size)
+    if image is None:
+        image = render_label(text, size)
     # Same rotation as calibration: landscape artwork within portrait stock.
     image = image.transpose(Image.Transpose.ROTATE_90)
     with tempfile.TemporaryDirectory(prefix='label-llama-') as directory:
@@ -132,10 +134,54 @@ def print_custom():
     return print_job(request.get_json())
 
 
+def render_stamp(data):
+    if not isinstance(data, dict):
+        raise ValueError('Expected a JSON object')
+    description = data.get('description', '')
+    lines = stamp(description, data.get('mode', 'now'), timezone=str(TIMEZONE))
+    image = Image.new('RGB', (round(154 * 300 / 72), 300), 'white')
+    draw = ImageDraw.Draw(image)
+    rows = []
+    for index, line in enumerate(lines):
+        heading = bool(description) and index == 0
+        bold = heading or not description
+        size = 10 if heading else (18 if description else 21)
+        name = 'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'
+        font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/' + name, round(size * 300 / 72))
+        box = draw.textbbox((0, 0), line, font=font)
+        rows.append((line, font, box))
+    gap = 3 * 300 / 72
+    height = sum(box[3] - box[1] for _, _, box in rows) + gap * (len(rows) - 1)
+    if height > 52 * 300 / 72 or any(box[2] - box[0] > 134 * 300 / 72 for _, _, box in rows):
+        raise ValueError('Preset does not fit the label')
+    y = (image.height - height) / 2
+    for line, font, box in rows:
+        x = (image.width - (box[2] - box[0])) / 2
+        draw.text((x - box[0], y - box[1]), line, font=font, fill='black')
+        y += box[3] - box[1] + gap
+    return image, '\n'.join(lines)
+
+
+@app.post('/api/stamps/preview')
+def preview_stamp():
+    image, _ = render_stamp(request.get_json())
+    output = BytesIO()
+    image.save(output, format='PNG')
+    output.seek(0)
+    return send_file(output, mimetype='image/png')
+
+
+@app.post('/api/stamps/print')
+def print_stamp():
+    data = request.get_json()
+    image, text = render_stamp(data)
+    return print_job({'text': text, 'font_size': 18, 'copies': data.get('copies', 1)}, image=image)
+
+
 @app.post('/api/presets/current-datetime/print')
 def print_datetime():
-    now = datetime.now(TIMEZONE)
-    return print_job({'text': now.strftime('%Y-%m-%d\n%H:%M %Z'), 'font_size': 16, 'copies': 1})
+    image, text = render_stamp({})
+    return print_job({'text': text, 'font_size': 21, 'copies': 1}, image=image)
 
 
 @app.get('/api/jobs')

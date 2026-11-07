@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Label Llama</title>
 <style>
-body{font:16px system-ui;background:#f5f3ee;color:#24372d;max-width:760px;margin:40px auto;padding:0 20px}h1{font-size:38px;margin-bottom:6px}section{background:white;padding:24px;border-radius:16px;margin:20px 0}label{display:block;margin:14px 0 6px}input,textarea,button{font:inherit;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:7px}textarea,input[type=password]{width:100%}button{background:#245b43;color:white;cursor:pointer;margin:12px 8px 0 0}button:disabled{opacity:.5}img{display:block;width:100%;max-width:425px;border:1px solid #aaa;margin:18px auto}#message{white-space:pre-wrap}small{color:#5c685e}li{margin:10px 0;white-space:pre-wrap}
+body{font:16px system-ui;background:#f5f3ee;color:#24372d;max-width:760px;margin:40px auto;padding:0 20px}h1{font-size:38px;margin-bottom:6px}section{background:white;padding:24px;border-radius:16px;margin:20px 0}label{display:block;margin:14px 0 6px}input,textarea,button{font:inherit;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:7px}textarea,input[type=password]{width:100%}select{font:inherit;padding:10px;max-width:100%}button{background:#245b43;color:white;cursor:pointer;margin:12px 8px 0 0}button:disabled{opacity:.5}img{display:block;width:100%;max-width:425px;border:1px solid #aaa;margin:18px auto}#message{white-space:pre-wrap}small{color:#5c685e}li{margin:10px 0;white-space:pre-wrap}
 </style></head><body>
 <h1>Label Llama</h1><small>Small labels. Ready when you are.</small>
 <section><label for="key">API key</label><input id="key" type="password" autocomplete="off" placeholder="From your Pi configuration"><small>Kept in this tab’s memory; enter again after reloading.</small>
@@ -10,6 +10,11 @@ body{font:16px system-ui;background:#f5f3ee;color:#24372d;max-width:760px;margin
 <label for="copies">Copies</label><input id="copies" type="number" min="1" max="10" value="1">
 <div><button id="preview">Preview</button><button id="print">Print label</button><button id="date">Print date / time</button></div>
 <img id="image" alt="Label preview" hidden><p id="message" role="status" aria-live="polite"></p><small>1 × 2⅛ inch stock · Preview before printing after edits.</small></section>
+<section><h2>Kitchen date labels</h2>
+<label for="description">Description</label><select id="description"><option value="">N/A — no heading</option><option>PUMPED</option><option>MIXED</option><option>PREPARED</option><option>PACKED</option><option>COOKED</option><option>BAKED</option><option>FROZEN</option><option>OPENED</option></select>
+<label for="mode">Date / time</label><select id="mode"><option value="now">Current date and time</option><option value="date">Date only</option><option value="minus2">Rounded down −2 hours</option><option value="minus1">Rounded down −1 hour</option><option value="hour">Rounded down</option><option value="plus1">Rounded down +1 hour</option><option value="plus2">Rounded down +2 hours</option></select>
+<div><button id="stamp-preview">Preview date label</button><button id="stamp-print">Print date label</button></div>
+<small>Uses the Pi’s current time when pressed. Rounded options adjust the date when crossing midnight. Preview appears above.</small></section>
 <section><h2>Recent submissions</h2><button id="refresh">Refresh history</button><ul id="jobs"></ul><small>Submitted means accepted by CUPS. Physical printing is not confirmed.</small></section>
 <script>
 const $=id=>document.getElementById(id);let imageURL;
@@ -21,4 +26,8 @@ $('preview').onclick=()=>action(async()=>{const blob=await(await call('/api/prev
 async function submit(path,body){const job=await(await call(path,body)).json();$('message').textContent='Submitted job #'+job.id+' to CUPS.';await history()}
 $('print').onclick=()=>action(()=>submit('/api/print',payload()));$('date').onclick=()=>action(()=>submit('/api/presets/current-datetime/print',{}));$('refresh').onclick=()=>action(async()=>{await history();$('message').textContent='History refreshed.'});
 $('text').oninput=$('size').oninput=()=>{$('image').hidden=true};
+const stampPayload=()=>({description:$('description').value,mode:$('mode').value,copies:Number($('copies').value)});
+$('stamp-preview').onclick=()=>action(async()=>{const blob=await(await call('/api/stamps/preview',stampPayload())).blob();if(imageURL)URL.revokeObjectURL(imageURL);imageURL=URL.createObjectURL(blob);$('image').src=imageURL;$('image').hidden=false;$('message').textContent='Date label preview ready. Printing recalculates the time.';$('image').scrollIntoView({behavior:'smooth',block:'center'})});
+$('stamp-print').onclick=()=>action(()=>submit('/api/stamps/print',stampPayload()));
+$('description').onchange=$('mode').onchange=()=>{$('image').hidden=true};
 </script></body></html>
