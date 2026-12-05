@@ -29,9 +29,11 @@ Open **http://fm-pi-kitchen1.local:8080** (substitute your Pi's hostname or IP a
 2. Enter custom text, choose a font size and copies, then preview and print.
 3. Or choose a kitchen description and date/time option, then preview or print a date label.
 
+The Stream Deck emulator at the bottom of the page runs the same code as the physical deck as a separate virtual deck. With Dry run checked (the default) it shows the label that would print instead of printing it.
+
 The shared Copies field applies to browser custom and kitchen-label printing. The standalone “Print date / time” shortcut and Stream Deck print one copy.
 
-Text is centered. Custom labels support up to four lines and must fit within the printable area; reduce the font size or add line breaks if needed. Recent submissions show the last 30 jobs accepted by the application.
+Text is centered. Custom labels support up to four lines and must fit within the printable area; reduce the font size or add line breaks if needed. Recent submissions show the last 30 jobs accepted by the application, each with a Reprint button.
 
 **Submitted / Queued means CUPS accepted the job, not that the physical label has printed.** Preview and print requests calculate preset timestamps separately, so a preview does not freeze the time for a later print.
 
@@ -41,31 +43,30 @@ Choose a description on the first screen:
 
 | | | | | |
 | --- | --- | --- | --- | --- |
-| PUMPED | MIXED | PREPARED | PACKED | COOKED |
-| BAKED | FROZEN | OPENED | — | — |
-| — | — | — | — | N/A |
+| PUMP’D | MIXED | PREP’D | PACK’D | COOK’D |
+| BAKED | FROZEN | OPEN’D | — | — |
+| N/A | — | — | — | Re-print |
 
-N/A omits the description. Selecting a description opens the time screen:
+Keys show abbreviated names so every key uses the same font size; labels print the full word. N/A omits the description. **Re-print** opens the last 10 distinct labels printed (newest first, from any source); press one to print an exact copy, including its original date and time, or Back to return. Selecting a description opens the time screen:
 
 | | | | | |
 | --- | --- | --- | --- | --- |
-| Now | Date only | −2 hours | −1 hour | This hour |
-| +1 hour | +2 hours | — | — | — |
-| Back | — | Selected description | — | Status |
+| −2h | −1h | **NOW** | +1h | +2h |
+| −2d | −1d | **TODAY** | +1d | +2d |
+| Back | — | — | — | Status |
 
-Press a time option to submit one label. For example, at **11/07/26, 5:21p**:
+Each key shows what it will print, with the adjustment underneath. Top-row keys show the date above the time and print both; second-row keys print the date only. Font sizes are fixed for each kind of text, so they never vary between keys. For example, at **11/07/26, 5:21p**:
 
-| Option | Date | Time |
-| --- | --- | --- |
-| Now | 11/07/26 | 5:21p |
-| Date only | 11/07/26 | omitted |
-| −2 hours | 11/07/26 | 3:00p |
-| −1 hour | 11/07/26 | 4:00p |
-| This hour | 11/07/26 | 5:00p |
-| +1 hour | 11/07/26 | 6:00p |
-| +2 hours | 11/07/26 | 7:00p |
+| Key | Prints |
+| --- | --- |
+| −2h / −1h | 11/07/26 3:00p / 4:00p |
+| NOW | 11/07/26 5:21p |
+| +1h / +2h | 11/07/26 6:00p / 7:00p |
+| −2d / −1d | 11/05/26 / 11/06/26 |
+| TODAY | 11/07/26 |
+| +1d / +2d | 11/08/26 / 11/09/26 |
 
-Rounded options floor to the current hour, then apply the offset. The date adjusts across midnight. Offsets use elapsed hours across daylight-saving transitions. Time choices refresh every 15 seconds, and the backend calculates the final timestamp when the print request arrives.
+Rounded options floor to the current hour, then apply the offset. The date adjusts across midnight. Offsets use elapsed hours across daylight-saving transitions. Keys refresh within a few seconds when the minute changes, and the backend calculates the final timestamp when the print request arrives.
 
 After successful submission, the deck briefly shows Queued and returns to the description screen. Additional presses are ignored during submission. On failure, Check queue appears; inspect CUPS before retrying to avoid duplicates. Back returns without printing.
 
@@ -272,6 +273,12 @@ JSON POST requests also require `Content-Type: application/json`.
 | POST | `/api/stamps/print` | Submit a kitchen preset |
 | POST | `/api/presets/current-datetime/print` | Submit one bold date/time label without a heading |
 | GET | `/api/jobs` | Latest 30 application submission records |
+| GET | `/api/history` | Last 10 distinct labels (for Re-print) |
+| POST | `/api/jobs/<id>/preview` | PNG of a previous job |
+| POST | `/api/jobs/<id>/reprint` | Print an exact copy of a previous job (optional `copies`) |
+| GET | `/api/deck` | Emulator key images and state |
+| POST | `/api/deck/press` | Emulator key press: `{"key": 0-14}` |
+| POST | `/api/deck/dry-run` | Emulator dry run: `{"on": true}` |
 
 Custom label body:
 
@@ -287,7 +294,7 @@ Kitchen preset body:
 {"description":"PUMPED","mode":"now","copies":1}
 ```
 
-Valid descriptions are the eight headings shown above or `""` for N/A. Modes are `now`, `date`, `minus2`, `minus1`, `hour`, `plus1`, and `plus2`. Defaults are no heading, `now`, and one copy. The date/time shortcut endpoint needs no request body.
+Valid descriptions are the eight headings shown above or `""` for N/A. Modes are `now`, `minus2`, `minus1`, `hour`, `plus1`, `plus2` (date and time) and `dminus2`, `dminus1`, `date`, `dplus1`, `dplus2` (date only). Defaults are no heading, `now`, and one copy. The date/time shortcut endpoint needs no request body.
 
 Successful submissions return HTTP **202** with `id`, `status: "submitted"`, and the CUPS response. Application IDs and CUPS job IDs are separate. History is not a live printer-status API. Invalid fields or text overflow return **400**; missing/wrong authentication returns **401**. Submission failures return **502**, and submission timeouts return **504**.
 
@@ -343,6 +350,8 @@ sudo tail -n 60 /var/log/cups/error_log
 sudo journalctl -u cups -u colord --since '10 minutes ago' --no-pager -n 100
 ```
 
+CUPS keeps each DYMO job open for about 10 seconds after the label comes out, so a second label submitted right after the first waits roughly 5 seconds. This is normal for this driver.
+
 Do not repeatedly submit tests into a stalled queue. Confirm the USB printer is connected and powered on, media is loaded, and `cm-calibration=true` is present in print options. The “Color Manager: no profiles specified in PPD” status alone does not prove a job failed.
 
 ### Wrong size, extra feed, or clipped content
@@ -381,12 +390,13 @@ The installed CUPS version warns that legacy printer drivers will stop working i
 Browser / LAN clients ─┐
                       ├─ Flask + Waitress → label renderer → CUPS → USB DYMO
 Stream Deck helper ────┘                         │
-                                         SQLite submission history
+                                         SQLite submission history (with a reprint spec per job)
 ```
 
 - `app.py`: authenticated API, rendering, CUPS submission, and history.
 - `presets.py`: shared description choices, time modes, and timestamp formatting.
-- `deck.py`: USB controller, navigation, and API requests.
+- `deckui.py`: Stream Deck screens, key drawing, and navigation, shared by the physical deck and the web emulator.
+- `deck.py`: USB controller and API requests for the physical deck.
 - `templates/index.html`: browser interface, without a frontend build step.
 - `scripts/test-print.sh`: physical calibration label.
 - `systemd/`: service definitions for automatic startup.
