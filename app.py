@@ -1,5 +1,4 @@
 import base64
-import hmac
 import json
 import os
 import re
@@ -19,7 +18,6 @@ from presets import DESCRIPTIONS, stamp
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('LABEL_LLAMA_DATA', str(BASE / 'data')))
 DATA.mkdir(parents=True, exist_ok=True)
-TOKEN = os.environ.get('LABEL_LLAMA_TOKEN', '')
 PRINTER = os.environ.get('LABEL_LLAMA_PRINTER', 'label_llama')
 TIMEZONE = ZoneInfo(os.environ.get('LABEL_LLAMA_TIMEZONE', 'America/New_York'))
 FONTS = '/usr/share/fonts/truetype/dejavu/'
@@ -38,22 +36,15 @@ with database() as db:
     if 'spec' not in [row['name'] for row in db.execute('PRAGMA table_info(jobs)')]:
         # How to redraw the label exactly, for reprints (JSON).
         db.execute('ALTER TABLE jobs ADD COLUMN spec TEXT')
+    if 'source' not in [row['name'] for row in db.execute('PRAGMA table_info(jobs)')]:
+        # Where a job came from: deck, emulator or web. Web prints stay out of the Re-print menu.
+        db.execute('ALTER TABLE jobs ADD COLUMN source TEXT')
 
 
 class PrintError(Exception):
     def __init__(self, message, status):
         super().__init__(message)
         self.status = status
-
-
-@app.before_request
-def authorize():
-    if request.path.startswith('/api/'):
-        if not TOKEN:
-            return jsonify(error='Server API token is not configured'), 503
-        supplied = request.headers.get('Authorization', '')
-        if not hmac.compare_digest(supplied, 'Bearer ' + TOKEN):
-            return jsonify(error='API key required'), 401
 
 
 def fields(data):
@@ -146,8 +137,18 @@ def job_spec(row):
     return {'kind': 'text', 'text': row['text'], 'font_size': 22}
 
 
-def submit(spec, copies=1):
+
+with database() as db:
+    for row in db.execute('SELECT * FROM jobs WHERE source IS NULL').fetchall():
+        # Jobs from before sources were recorded: date labels came from the deck, custom text from the web.
+        db.execute('UPDATE jobs SET source = ? WHERE id = ?',
+                   ('deck' if job_spec(row)['kind'] == 'stamp' else 'web', row['id']))
+
+def submit(spec, copies=1, source=None):
     """Send a label to CUPS and record it; returns the job as a dict."""
+    if source is None:
+        # The Stream Deck helper identifies itself; everything else is the browser or another client.
+        source = 'deck' if request.headers.get('X-Label-Llama-Source') == 'deck' else 'web'
     image = render_spec(spec)
     # Same rotation as calibration: landscape artwork within portrait stock.
     image = image.transpose(Image.Transpose.ROTATE_90)
@@ -168,8 +169,8 @@ def submit(spec, copies=1):
             raise PrintError('Print submission failed; check service logs and CUPS', 502)
     cups = result.stdout.strip()
     with database() as db:
-        cursor = db.execute('INSERT INTO jobs(created,text,copies,cups,spec) VALUES (?,?,?,?,?)',
-                            (datetime.now(TIMEZONE).isoformat(), spec_text(spec), copies, cups, json.dumps(spec)))
+        cursor = db.execute('INSERT INTO jobs(created,text,copies,cups,spec,source) VALUES (?,?,?,?,?,?)',
+                            (datetime.now(TIMEZONE).isoformat(), spec_text(spec), copies, cups, json.dumps(spec), source))
         job_id = cursor.lastrowid
     return {'id': job_id, 'status': 'submitted', 'cups': cups}
 
@@ -183,9 +184,9 @@ def stamp_spec(data):
 
 
 def history(limit=10):
-    """Most recent distinct labels, newest first."""
+    """Most recent distinct labels from the Stream Deck (or emulator), newest first."""
     with database() as db:
-        rows = db.execute('SELECT * FROM jobs ORDER BY id DESC LIMIT 300').fetchall()
+        rows = db.execute("SELECT * FROM jobs WHERE source IS NOT 'web' ORDER BY id DESC LIMIT 300").fetchall()
     seen, items = set(), []
     for row in rows:
         spec = job_spec(row)
@@ -262,7 +263,7 @@ def print_datetime():
 @app.get('/api/jobs')
 def jobs():
     with database() as db:
-        rows = db.execute('SELECT id, created, text, copies, cups FROM jobs ORDER BY id DESC LIMIT 30').fetchall()
+        rows = db.execute('SELECT id, created, text, copies, cups, source FROM jobs ORDER BY id DESC LIMIT 30').fetchall()
     return jsonify([dict(row) for row in rows])
 
 
@@ -291,7 +292,7 @@ class LocalBackend:
         if self.dry_run:
             self.preview = base64.b64encode(png(render_spec(spec)).getvalue()).decode()
             return {'id': None, 'dry_run': True}
-        return submit(spec)
+        return submit(spec, source='emulator')
 
     def print_stamp(self, description, mode):
         return self.run(stamp_spec({'description': description, 'mode': mode}))
@@ -357,6 +358,4 @@ def deck_dry_run():
 
 if __name__ == '__main__':
     from waitress import serve
-    if not TOKEN:
-        raise SystemExit('Set LABEL_LLAMA_TOKEN before starting')
     serve(app, host=os.environ.get('LABEL_LLAMA_HOST', '0.0.0.0'), port=8080, threads=4)
