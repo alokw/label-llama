@@ -2,7 +2,7 @@
 
 Print small kitchen labels from a browser, a Stream Deck, or another system on your local network. Label Llama runs on a Raspberry Pi and prints to a USB DYMO LabelWriter 4XL.
 
-The app includes a text editor with previews, kitchen description/date presets, an authenticated REST API, and a two-screen Stream Deck interface. Services start automatically at boot; no desktop session is required.
+The app includes a text editor with previews, kitchen description/date presets, a REST API, a Stream Deck interface with a Re-print menu, and a Stream Deck emulator in the browser. Services start automatically at boot; no desktop session is required.
 
 ## Verified setup
 
@@ -30,11 +30,11 @@ No API key is needed: anyone who can reach the page can use it.
 1. Enter custom text, choose a font size and copies, then preview and print.
 2. Or choose a kitchen description and date/time option, then preview or print a date label.
 
-The Stream Deck emulator at the bottom of the page runs the same code as the physical deck as a separate virtual deck. With Dry run checked (the default) it shows the label that would print instead of printing it.
+The Stream Deck emulator, below the label sections, runs the same code as the physical deck as a separate virtual deck. With Dry run checked (the default) it shows the label that would print instead of printing it.
 
 The shared Copies field applies to browser custom and kitchen-label printing. The standalone “Print date / time” shortcut and Stream Deck print one copy.
 
-Text is centered. Custom labels support up to four lines and must fit within the printable area; reduce the font size or add line breaks if needed. Recent submissions show the last 30 jobs accepted by the application, each with a Reprint button.
+Text is centered. Custom labels support up to four lines and must fit within the printable area; reduce the font size or add line breaks if needed. Recent submissions, collapsed at the bottom of the page (click to open), shows the last 30 jobs accepted by the application with their source (deck, emulator or web) and a Reprint button.
 
 **Submitted / Queued means CUPS accepted the job, not that the physical label has printed.** Preview and print requests calculate preset timestamps separately, so a preview does not freeze the time for a later print.
 
@@ -48,7 +48,15 @@ Choose a description on the first screen:
 | BAKED | FROZEN | OPEN’D | — | — |
 | N/A | — | — | — | Re-print |
 
-Keys show abbreviated names so every key uses the same font size; labels print the full word. N/A omits the description. **Re-print** opens the last 10 distinct labels printed from the Stream Deck or emulator (newest first; labels printed from the browser are left out); press one to print an exact copy, including its original date and time, or Back to return. Selecting a description opens the time screen:
+Keys show abbreviated names so every key uses the same font size; labels print the full word. N/A omits the description. **Re-print** opens the last 10 distinct labels printed from the Stream Deck or emulator (newest first; labels printed from the browser are left out); press one to print an exact copy, including its original date and time, or Back to return:
+
+| | | | | |
+| --- | --- | --- | --- | --- |
+| Newest label | 2nd | 3rd | 4th | 5th |
+| 6th | 7th | 8th | 9th | 10th |
+| Back | — | — | — | Status |
+
+Selecting a description opens the time screen:
 
 | | | | | |
 | --- | --- | --- | --- | --- |
@@ -286,7 +294,7 @@ Kitchen preset body:
 
 Valid descriptions are the eight headings shown above or `""` for N/A. Modes are `now`, `minus2`, `minus1`, `hour`, `plus1`, `plus2` (date and time) and `dminus2`, `dminus1`, `date`, `dplus1`, `dplus2` (date only). Defaults are no heading, `now`, and one copy. The date/time shortcut endpoint needs no request body.
 
-Successful submissions return HTTP **202** with `id`, `status: "submitted"`, and the CUPS response. Application IDs and CUPS job IDs are separate. History is not a live printer-status API. Invalid fields or text overflow return **400**; missing/wrong authentication returns **401**. Submission failures return **502**, and submission timeouts return **504**.
+Successful submissions return HTTP **202** with `id`, `status: "submitted"`, and the CUPS response. Application IDs and CUPS job IDs are separate. History is not a live printer-status API. Invalid fields, unknown job IDs, or text overflow return **400**. Submission failures return **502**, and submission timeouts return **504**.
 
 There is no idempotency mechanism. After a timeout or lost response, inspect CUPS before retrying; the first job may already have been accepted.
 
@@ -325,7 +333,7 @@ git check-ignore .env .venv/ data/
 git status --short
 ```
 
-Git stores source and documentation, not deployment credentials or submission history. Back up `.env` securely and back up `data/` separately if history matters. Stop both app services while copying the database for a consistent backup, then start them again. Keep a note of the printer URI, udev rule, and service-account paths for recovery.
+Git stores source and documentation, not deployment configuration or submission history. Back up `.env` and back up `data/` separately if history matters. Stop both app services while copying the database for a consistent backup, then start them again. Keep a note of the printer URI, udev rule, and service-account paths for recovery.
 
 For ordinary changes, review, stage specific files, commit, and push. If GitHub authentication needs refreshing, use the headless `gh auth login` command in the installation section. The repository already exists; do not run `gh repo create` again for deployments.
 
@@ -377,13 +385,13 @@ The installed CUPS version warns that legacy printer drivers will stop working i
 ## How it works
 
 ```text
-Browser / LAN clients ─┐
+Browser / LAN clients ─┐   (the browser's Stream Deck emulator runs inside the app)
                       ├─ Flask + Waitress → label renderer → CUPS → USB DYMO
 Stream Deck helper ────┘                         │
                                          SQLite submission history (with a reprint spec per job)
 ```
 
-- `app.py`: authenticated API, rendering, CUPS submission, and history.
+- `app.py`: REST API, rendering, CUPS submission, job history and sources, and the Stream Deck emulator.
 - `presets.py`: shared description choices, time modes, and timestamp formatting.
 - `deckui.py`: Stream Deck screens, key drawing, and navigation, shared by the physical deck and the web emulator.
 - `deck.py`: USB controller and API requests for the physical deck.
