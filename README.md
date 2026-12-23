@@ -25,9 +25,10 @@ Browser and Stream Deck printing have both been verified on this hardware. Other
 
 Open **http://fm-pi-kitchen1.local:8080** (substitute your Pi's hostname or IP address).
 
-1. Enter the API token from the Pi's `.env` file. It stays in the tab's memory; re-enter it after reloading.
-2. Enter custom text, choose a font size and copies, then preview and print.
-3. Or choose a kitchen description and date/time option, then preview or print a date label.
+No API key is needed: anyone who can reach the page can use it.
+
+1. Enter custom text, choose a font size and copies, then preview and print.
+2. Or choose a kitchen description and date/time option, then preview or print a date label.
 
 The Stream Deck emulator at the bottom of the page runs the same code as the physical deck as a separate virtual deck. With Dry run checked (the default) it shows the label that would print instead of printing it.
 
@@ -47,7 +48,7 @@ Choose a description on the first screen:
 | BAKED | FROZEN | OPEN’D | — | — |
 | N/A | — | — | — | Re-print |
 
-Keys show abbreviated names so every key uses the same font size; labels print the full word. N/A omits the description. **Re-print** opens the last 10 distinct labels printed (newest first, from any source); press one to print an exact copy, including its original date and time, or Back to return. Selecting a description opens the time screen:
+Keys show abbreviated names so every key uses the same font size; labels print the full word. N/A omits the description. **Re-print** opens the last 10 distinct labels printed from the Stream Deck or emulator (newest first; labels printed from the browser are left out); press one to print an exact copy, including its original date and time, or Back to return. Selecting a description opens the time screen:
 
 | | | | | |
 | --- | --- | --- | --- | --- |
@@ -212,25 +213,20 @@ Run from the project directory. This creates a private `.env` file if one does n
 ```sh
 .venv/bin/python - <<'PY'
 import os
-import secrets
 from pathlib import Path
 
 path = Path('.env')
 if not path.exists():
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as output:
-        output.write('LABEL_LLAMA_TOKEN=' + secrets.token_hex(24) + '\n')
         output.write('LABEL_LLAMA_TIMEZONE=America/New_York\n')
         output.write('LABEL_LLAMA_PRINTER=label_llama\n')
 print(path.read_text())
 PY
 ```
 
-Keep the token for browser and API access. Do not commit or share it.
-
 | Variable | Purpose / default |
 | --- | --- |
-| `LABEL_LLAMA_TOKEN` | Required shared API token |
 | `LABEL_LLAMA_TIMEZONE` | Preset timezone; `America/New_York` |
 | `LABEL_LLAMA_PRINTER` | CUPS queue; `label_llama` |
 | `LABEL_LLAMA_HOST` | Web bind address; `0.0.0.0` |
@@ -257,13 +253,7 @@ Open the browser interface and test a custom label, a described date label, and 
 
 ## REST API
 
-All `/api/` endpoints require:
-
-```http
-Authorization: Bearer YOUR_TOKEN
-```
-
-JSON POST requests also require `Content-Type: application/json`.
+The API has no authentication. JSON POST requests require `Content-Type: application/json`. Jobs are recorded with a source: the Stream Deck helper sends `X-Label-Llama-Source: deck`, the emulator records `emulator`, and everything else is `web`. Only deck and emulator jobs appear in `/api/history` (the Re-print menu).
 
 | Method | Endpoint | Result |
 | --- | --- | --- |
@@ -401,4 +391,4 @@ Stream Deck helper ────┘                         │
 - `scripts/test-print.sh`: physical calibration label.
 - `systemd/`: service definitions for automatic startup.
 
-The default service listens on all interfaces using plain HTTP. Use it on a trusted local network and do not forward port 8080 to the internet. API tokens travel over HTTP; HTTPS or a trusted tunnel would be needed for use beyond that network.
+The default service listens on all interfaces using plain HTTP. Use it on a trusted local network and do not forward port 8080 to the internet. There is no API key, so anyone who can reach port 8080 can print.

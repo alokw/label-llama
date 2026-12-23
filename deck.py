@@ -9,7 +9,6 @@ from StreamDeck.ImageHelpers import PILHelper
 from deckui import DeckUI
 
 logging.basicConfig(level=logging.INFO)
-TOKEN = os.environ['LABEL_LLAMA_TOKEN']
 TIMEZONE = os.environ.get('LABEL_LLAMA_TIMEZONE', 'America/New_York')
 API = 'http://127.0.0.1:8080'
 
@@ -17,7 +16,7 @@ API = 'http://127.0.0.1:8080'
 class HttpBackend:
     def call(self, path, body=None, timeout=30):
         request = Request(API + path, data=None if body is None else json.dumps(body).encode(),
-                          headers={'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json'})
+                          headers={'X-Label-Llama-Source': 'deck', 'Content-Type': 'application/json'})
         with urlopen(request, timeout=timeout) as response:
             return json.load(response)
 

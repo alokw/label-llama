@@ -29,20 +29,17 @@ sudo apt install -y fonts-dejavu-core
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Create the configuration once; an existing file is preserved. The token
-is printed locally so you can enter it into the browser. Do not commit it.
+Create the configuration once; an existing file is preserved.
 
 ```sh
 .venv/bin/python - <<'PY'
 import os
-import secrets
 from pathlib import Path
 
 path = Path('.env')
 if not path.exists():
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as output:
-        output.write('LABEL_LLAMA_TOKEN=' + secrets.token_hex(24) + '\n')
         output.write('LABEL_LLAMA_TIMEZONE=America/New_York\n')
         output.write('LABEL_LLAMA_PRINTER=label_llama\n')
 print(path.read_text())
@@ -60,18 +57,18 @@ sudo systemctl enable --now label-llama.service label-llama-deck.service
 systemctl --no-pager --full status label-llama.service label-llama-deck.service
 ```
 
-Open `http://fm-pi-kitchen1.local:8080` on your local network. Enter the token
-value from `.env`, preview a label, then submit one print. The Stream Deck's
+Open `http://fm-pi-kitchen1.local:8080` on your local network (no API key is needed),
+preview a label, then submit one print. The Stream Deck's
 top-left button submits one current-date/time label. Accepted jobs show
 "Queued" on that button; this does not confirm a physical print.
 
 The service listens on all interfaces on port 8080 and uses plain HTTP.
 Use it on your trusted LAN; do not forward this port to the internet.
-The token is required by every API endpoint and stays only in browser memory.
+There is no API key: anyone who can reach the page can print.
 
 ### REST API
 
-All API requests require `Authorization: Bearer YOUR_TOKEN`.
+The API has no authentication.
 
 - `POST /api/preview`: JSON `text`, `font_size` (10–48), `copies` (1–10); returns PNG.
 - `POST /api/print`: same JSON; returns HTTP 202 with local ID and CUPS response.
@@ -91,7 +88,7 @@ lpstat -W not-completed -o label_llama
 
 ### Source control
 
-`.gitignore` excludes the virtual environment, API token, and job database.
+`.gitignore` excludes the virtual environment, `.env` configuration, and job database.
 
 ```sh
 git status --short
